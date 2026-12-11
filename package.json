@@ -1,0 +1,13 @@
+{
+  "name": "counterparts-omnimemeval-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "The bun side of the OmniMemEval Counterparts adapter: add() writes a session through the LLM writer into a per-user store; search() is Counterparts' recall tool.",
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "counterparts": "0.4.8",
+    "counterparts-model-potion": "0.1.0"
+  }
+}
