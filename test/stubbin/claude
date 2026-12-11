@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# Stub `claude -p` for offline tests and the dry run: no network, no key. A writer call returns three memories (a
+# budget of $75, then $85 in the same part, and a plan with an eventDate) and a chapter; a settle-pass call settles
+# every shown pair whose two lines both say "budget" (newer holds), by reading the result lines it was shown.
+import sys, json, os
+prompt = sys.stdin.read()
+with open(os.environ.get("STUB_LOG", "/dev/null"), "a") as f:
+    f.write(json.dumps({"len": len(prompt), "settlePass": "YOU HAVE WRITTEN YOUR MEMORIES" in prompt, "apikey": "ANTHROPIC_API_KEY" in os.environ}) + "\n")
+if "YOU HAVE WRITTEN YOUR MEMORIES" in prompt:
+    settles = []
+    for line in prompt.split("\n"):
+        if not line.startswith('{"stored":true'):
+            continue
+        o = json.loads(line)
+        if "budget" not in (o.get("title") or "").lower():
+            continue
+        for n in o.get("neighbours", []):
+            if "budget" in (n.get("title") or "").lower():
+                settles.append({"holds": o["id"], "over": n["id"], "how": "changed", "why": "the budget went from $75 to $85"})
+    # one settle naming a pair that was never shown: the bridge must refuse it
+    settles.append({"holds": "mem_notshown", "over": "mem_alsonot", "how": "changed", "why": "x"})
+    body = json.dumps(settles)
+else:
+    today = "2024-03-15"
+    for line in prompt.split("\n"):
+        if line.startswith("TODAY: "):
+            today = line[7:17]
+    items = [
+        {"title": "Trip budget set at $75 a night", "content": f"On {today} the user said the hotel budget for the Lisbon trip is $75 a night.", "kind": "fact", "occurredOn": today, "saidBy": "owner", "about": "owner"},
+        {"title": "Trip budget now $85 a night", "content": f"On {today} the user said the hotel budget for the Lisbon trip is $85 a night.", "kind": "fact", "occurredOn": today, "saidBy": "owner", "about": "owner"},
+        {"title": "Portfolio site to be ready by April 10", "content": f"On {today} the user said the portfolio site will be ready by April 10, 2024.", "kind": "fact", "saidBy": "owner", "status": "planned", "eventDate": "2024-04-10", "about": "owner"},
+        {"chapter": f"Stub diary for {today}.", "title": f"stub day {today}"},
+    ]
+    body = json.dumps(items)
+print(json.dumps({"result": "```json\n" + body + "\n```", "is_error": False, "total_cost_usd": 0, "usage": {"input_tokens": len(prompt) // 4, "output_tokens": 300}, "stop_reason": "end_turn"}))

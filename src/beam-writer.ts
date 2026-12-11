@@ -155,7 +155,41 @@ export interface WriterPromptOptions {
   verbatim?: boolean;
   /** `--writer-settle on` (port of Group 2's `how`). */
   settle?: boolean;
+  /** OM-11 P5: the product's `eventDate` field (bridge-048, `COUNTERPARTS_LIVE_WRITES=on`). */
+  eventDate?: boolean;
+  /** OM-11 B2 (HaluMem): the person lines (bridge-048, `COUNTERPARTS_PERSON_LINES=on`, with live writes). */
+  person?: boolean;
 }
+
+/**
+ * OM-11 B2 (OM10-halumem-loss-read.md; OM-5 follow-up (2)): a live session knows its owner as one person, by name, and
+ * what its owner confirmed is its owner's. Bench words, not the product's: the bench writer reads a day cold, so it is
+ * told what a live session already holds. The bridge does not know the name (the harness sends turns only); the writer
+ * takes it from the conversations.
+ */
+export const WRITER_PERSON_CLAUSE = 'Refer to the user as "the user" and to yourself as "I".';
+export const WRITER_PERSON_REPLACEMENT =
+  'Refer to the user as "the user" (and by their name once the conversations give it) and to yourself as "I". The user is one person: a name you call them by is their own name, not a mistake and not someone else. Details about the user that you restated and the user accepted (said yes to, or carried on from) are the user\'s own facts: saidBy "owner".';
+
+/**
+ * OM-11 P5 (2026-12-10, Mike's go: "fair if the bridge then mirrors what a live Counterparts session does"): the
+ * product's `eventDate` field description, word for word (counterparts@0.4.7 `src/adapters/mcp/tools.ts`
+ * EVENT_DATE_PROPERTY, shared by `remember` and each `session_end` entry), up to its last sentence, which is about
+ * `recurring`, a field the bench writer is not given. A live session sees this description on every write tool; the
+ * bench writer had only `occurredOn`, so a plan's target day had nowhere to go but `occurredOn`.
+ */
+export const EVENT_DATE_WORDING =
+  "A future date it should come back on: \"2026-10-15\", \"2026-10\", \"2026-10-20..2026-10-31\" or words like \"next Friday\". A past date is occurredOn; \"none\" drops it. If the dated thing moves or is cancelled: `updates` with the old memory's id and the new date here (\"none\" to cancel), not a new memory beside it.";
+
+export const WRITER_EVENT_DATE_LINE = `- "eventDate": ${EVENT_DATE_WORDING}`;
+
+/**
+ * The bench prompt's own clause that sends a plan's target day to `occurredOn`. The product's `occurredOn` is "When it
+ * happened" and a future one is answered with "it means when this happened; a date to be reminded on is eventDate"
+ * (`server-args.ts` OCCURRED_ON_FUTURE_NOTE), so under the eventDate option the clause points at `eventDate` instead.
+ */
+export const OCCURRED_PLANNED_CLAUSE = "something planned is the date it is planned for, when known.";
+const OCCURRED_PLANNED_REPLACEMENT = "something planned has not happened yet: the date it is planned for, when known, goes in \"eventDate\", not occurredOn.";
 
 export function writerSystemFor(variant: WriterVariant, about = false, chapters = false, opts: WriterPromptOptions = {}): string {
   let base = writerSystemCore(variant, about);
@@ -169,6 +203,15 @@ export function writerSystemFor(variant: WriterVariant, about = false, chapters 
   if (opts.settle === true) {
     if (!base.includes(SETTLE_SHAPE_OLD)) throw new Error("writer prompt: the updates shape to extend is missing");
     base = `${base.replace(SETTLE_SHAPE_OLD, SETTLE_SHAPE_NEW)}\n${WRITER_SETTLE_LINE}`;
+  }
+  if (opts.person === true) {
+    if (!base.includes(WRITER_PERSON_CLAUSE)) throw new Error("writer prompt: the person clause to swap is missing");
+    base = base.replace(WRITER_PERSON_CLAUSE, WRITER_PERSON_REPLACEMENT);
+  }
+  if (opts.eventDate === true) {
+    if (!base.includes(OCCURRED_PLANNED_CLAUSE)) throw new Error("writer prompt: the occurredOn plan clause to swap is missing");
+    if (!base.includes("Four more fields")) throw new Error("writer prompt: the field count to extend is missing (eventDate needs about on)");
+    base = `${base.replace(OCCURRED_PLANNED_CLAUSE, OCCURRED_PLANNED_REPLACEMENT).replace("Four more fields", "Five more fields")}\n${WRITER_EVENT_DATE_LINE}`;
   }
   return chapters ? `${base}\n${WRITER_CHAPTER_SECTION}` : base;
 }
@@ -194,3 +237,11 @@ export function promptSha(text: string): string {
 export function beamWriterPrompt(): string {
   return writerSystemFor("default", true, true, { verbatim: true, settle: true });
 }
+
+/** OM-11 (bridge-048): the 10-20 prompt plus the product's eventDate field. Its own pinned sha. */
+export const LIVE_WRITES_PROMPT_SHA = "07033ca143fd";
+export function beamWriterPromptLive(person = false): string {
+  return writerSystemFor("default", true, true, { verbatim: true, settle: true, eventDate: true, ...(person ? { person: true } : {}) });
+}
+/** OM-11 B2: the live prompt plus the person lines (`COUNTERPARTS_PERSON_LINES=on`). Its own pin. */
+export const LIVE_PERSON_PROMPT_SHA = "5f481529623d";

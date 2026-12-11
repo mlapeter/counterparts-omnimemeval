@@ -52,6 +52,23 @@ export function writerPrompt(a: string, b: string): string {
   return `${text}\n${WRITER_CHAPTER_SECTION}\nYou were present as a listener, not one of the two friends: in your journal "I" is only ever you, and each friend is named (never "I" or "me" for ${a} or ${b}).`;
 }
 
+/**
+ * OM-11 L4/L5 (OM12-locomo-loss-read.md fixes 4 and 5; `COUNTERPARTS_LOCOMO_ROUND2=on`): what else to keep, said as
+ * what, not as rules. Bench words (the product has no LoCoMo prompt). L4: a past event told without its date is kept as
+ * told on the conversation date, with no invented day or range. L5: the other friend's reply or feeling, and forms of
+ * address (a friend called "Jo"). Its own pin.
+ */
+export const LOCOMO_ROUND2_ANCHOR = '- "updates" is ONLY for a new value';
+export const LOCOMO_ROUND2_LINES = `- A past event told without saying when it happened: keep that it was told on the conversation date ("by 8 May 2023, she had been to Lisbon"), not that it happened then; a day or a range only when their words give one.
+- Keep how the other friend replied to what was told or felt about it, and what they call each other (a nickname or a short name).
+`;
+export const LOCOMO_ROUND2_SHA = "bd6406f6f95e";
+export function writerPromptRound2(a: string, b: string): string {
+  const text = writerPrompt(a, b);
+  if (!text.includes(LOCOMO_ROUND2_ANCHOR)) throw new Error("writer prompt: the updates bullet to insert before is missing");
+  return text.replace(LOCOMO_ROUND2_ANCHOR, `${LOCOMO_ROUND2_LINES}${LOCOMO_ROUND2_ANCHOR}`);
+}
+
 export function promptSha(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
@@ -108,6 +125,8 @@ export interface MemoryDraft {
   saidBy?: string;
   status?: string;
   about?: string;
+  /** OM-11 P5: the product's due-date field, as the writer wrote it (read only under COUNTERPARTS_LIVE_WRITES=on). */
+  eventDate?: string;
 }
 
 /** One journal entry from the writer's reply: `{"chapter": ..., "title": ...}`. */
@@ -156,7 +175,7 @@ export function parseWriterReply(text: string, onRepair?: (how: string) => void)
     const d: MemoryDraft = { content: r["content"] };
     if (typeof r["title"] === "string") d.title = r["title"];
     if (typeof r["kind"] === "string") d.kind = r["kind"];
-    for (const f of ["occurredOn", "saidBy", "status", "about"] as const) {
+    for (const f of ["occurredOn", "saidBy", "status", "about", "eventDate"] as const) {
       const v = r[f];
       if (typeof v === "string" && v.trim() !== "") d[f] = v.trim();
     }

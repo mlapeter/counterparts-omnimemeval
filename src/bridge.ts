@@ -39,11 +39,12 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ABOUT_MARKS, McpServer, backfillVectors, embedder, openStore, packageVersion, parseCalendarDate, readKind, saidByOf, statusOf } from "./counterparts.ts";
+import { ABOUT_MARKS, HELD_HINT, McpServer, NEIGHBOURS_HINT, lineOf, NEIGHBOURS_PER_WRITE, SLOT_HINT, backfillVectors, embedder, openStore, packageVersion, parseCalendarDate, readEventDate, readKind, saidByOf, statusOf } from "./counterparts.ts";
 import { claudeP } from "./claude-p.ts";
 import { parseLocomoDate, type LSession, type LTurn } from "./locomo.ts";
-import { PROMPT_SHA, parseWriterReply, promptSha, renderSession, writerPrompt, type MemoryDraft } from "./writer.ts";
-import { BEAM_PROMPT_SHA, beamWriterPrompt, renderDay, type Turn as BTurn } from "./beam-writer.ts";
+import { LOCOMO_ROUND2_SHA, PROMPT_SHA, parseWriterReply, promptSha, renderSession, writerPrompt, writerPromptRound2, type MemoryDraft } from "./writer.ts";
+import { BEAM_PROMPT_SHA, LIVE_PERSON_PROMPT_SHA, LIVE_WRITES_PROMPT_SHA, beamWriterPrompt, beamWriterPromptLive, renderDay, type Turn as BTurn } from "./beam-writer.ts";
+import { SETTLE_PASS_SHA, settlePassSha, anyToSettle, pairKey, parseSettles, renderSettlePass, shownPairs, type WriteEcho } from "./live-writes.ts";
 import { CHUNK_CHARS, batchDay, chunkDay, lastAtFor, stripMarkers } from "./beam.ts";
 import { clockOf, sessionDay } from "./lme.ts";
 
@@ -70,6 +71,33 @@ if (promptSha(writerPrompt("<A>", "<B>")) !== PROMPT_SHA) throw new Error("the w
 const WRITER = process.env["COUNTERPARTS_WRITER"] ?? "locomo";
 if (WRITER !== "locomo" && WRITER !== "beam" && WRITER !== "lme") throw new Error(`COUNTERPARTS_WRITER is locomo, beam or lme, not ${WRITER}`);
 if ((WRITER === "beam" || WRITER === "lme") && promptSha(beamWriterPrompt()) !== BEAM_PROMPT_SHA) throw new Error(`the BEAM writer prompt no longer matches the 10-20 run's (${BEAM_PROMPT_SHA})`);
+/**
+ * OM-11 (bridge-048): `COUNTERPARTS_LIVE_WRITES=on` writes the way a live session does (`live-writes.ts`): the product's
+ * eventDate field (P5) and the neighbours hint acted on (P4). BEAM mode only (HaluMem runs it too); off, everything is
+ * bridge-047's, unchanged.
+ */
+const LIVE = (process.env["COUNTERPARTS_LIVE_WRITES"] ?? "off") === "on";
+if (!["on", "off"].includes(process.env["COUNTERPARTS_LIVE_WRITES"] ?? "off")) throw new Error("COUNTERPARTS_LIVE_WRITES is on or off");
+if (LIVE && WRITER !== "beam") throw new Error(`COUNTERPARTS_LIVE_WRITES=on is for the beam writer only, not ${WRITER}`);
+/** OM-11 B2: the person lines in the BEAM/HaluMem prompt (with live writes on). */
+const onOff = (name: string): boolean => {
+  const v = process.env[name] ?? "off";
+  if (v !== "on" && v !== "off") throw new Error(`${name} is on or off`);
+  return v === "on";
+};
+const PERSON = onOff("COUNTERPARTS_PERSON_LINES");
+if (PERSON && !LIVE) throw new Error("COUNTERPARTS_PERSON_LINES=on needs COUNTERPARTS_LIVE_WRITES=on");
+if (PERSON && promptSha(beamWriterPromptLive(true)) !== LIVE_PERSON_PROMPT_SHA) throw new Error(`the person-lines BEAM prompt no longer matches its pin (${LIVE_PERSON_PROMPT_SHA})`);
+/** OM-11 L4/L5: the LoCoMo writer's round-2 lines. */
+const ROUND2 = onOff("COUNTERPARTS_LOCOMO_ROUND2");
+if (ROUND2 && WRITER !== "locomo") throw new Error(`COUNTERPARTS_LOCOMO_ROUND2=on is for the locomo writer only, not ${WRITER}`);
+if (ROUND2 && promptSha(writerPromptRound2("<A>", "<B>")) !== LOCOMO_ROUND2_SHA) throw new Error(`the LoCoMo round-2 prompt no longer matches its pin (${LOCOMO_ROUND2_SHA})`);
+/** OM-11 B3: keep a recall page's text when it comes back with no ids (the time line: "nothing in that window; N outside it"). */
+const KEEP_EMPTY_PAGE = onOff("COUNTERPARTS_KEEP_EMPTY_PAGE");
+/** The writer prompt pin this process writes with; a store written under another refuses it. */
+const WRITE_SHA = WRITER === "locomo" ? (ROUND2 ? LOCOMO_ROUND2_SHA : PROMPT_SHA) : WRITER === "beam" ? (PERSON ? LIVE_PERSON_PROMPT_SHA : LIVE ? LIVE_WRITES_PROMPT_SHA : BEAM_PROMPT_SHA) : BEAM_PROMPT_SHA;
+if (LIVE && settlePassSha() !== SETTLE_PASS_SHA) throw new Error(`the settle pass's words no longer match their pin (${SETTLE_PASS_SHA})`);
+if (LIVE && promptSha(beamWriterPromptLive()) !== LIVE_WRITES_PROMPT_SHA) throw new Error(`the live-writes BEAM prompt no longer matches its pin (${LIVE_WRITES_PROMPT_SHA})`);
 const cmd = positionals[0];
 if (values.dir === undefined) throw new Error("--dir is required");
 const userDir = resolve(String(values.dir));
@@ -78,7 +106,9 @@ const metaPath = join(userDir, "meta.json");
 
 interface Meta { speakerA: string; speakerB: string; lastAt: number; sessions: string[]; memories: number; chapters: number; usd: number; inTok: number; outTok: number; counterparts: string; writerModel: string; writerPromptSha: string; transport: string }
 /** BEAM mode's meta: the LoCoMo fields, plus the mode, writer parts and drafts, and how many parts of an unfinished batch are in. */
-interface BeamMeta extends Meta { writer: "beam"; parts: number; drafts: number; lastDay: number; partsDone: Record<string, number> }
+interface BeamMeta extends Meta { writer: "beam"; parts: number; drafts: number; lastDay: number; partsDone: Record<string, number>; live?: LiveCounts }
+/** OM-11: what the live-writes road did, counted (BEAM mode with COUNTERPARTS_LIVE_WRITES=on). */
+interface LiveCounts { settlePassSha: string; eventDates: number; eventDatesMovedToOccurred: number; passes: number; passesFailed: number; passesSkipped: number; settlesSent: number; settled: number; settledSamePart: number; settledEarlier: number; refused: Record<string, number>; unshown: number; usd: number }
 /** LME mode's meta: as BEAM's, without lastDay (lastAt is the latest session's own time). */
 interface LmeMeta extends Meta { writer: "lme"; parts: number; drafts: number; partsDone: Record<string, number> }
 const readMeta = (): Meta | null => (existsSync(metaPath) ? (JSON.parse(readFileSync(metaPath, "utf8")) as Meta) : null);
@@ -100,8 +130,92 @@ function existingMemories(cp: Store): { id: string; title: string; learnedOn: st
 
 const aboutOf = (v: string | undefined): string | null => (v !== undefined && ABOUT_MARKS.includes(v) ? v : null);
 
+function newLiveCounts(): LiveCounts {
+  return { settlePassSha: SETTLE_PASS_SHA, eventDates: 0, eventDatesMovedToOccurred: 0, passes: 0, passesFailed: 0, passesSkipped: 0, settlesSent: 0, settled: 0, settledSamePart: 0, settledEarlier: 0, refused: {}, unshown: 0, usd: 0 };
+}
+
+/**
+ * OM-11 P4: what one write comes back with about settling, as `remember` returns it (`server.ts`): its neighbours
+ * (`neighboursOf(deposit, [], NEIGHBOURS, session)`: not the memory it updates, a held one or a detector slot, which
+ * are shown beside their own hints; no sibling exclusion, since `remember` has none), computed right after it lands
+ * (so only what existed before it), the detector's slot (`slotOf`) and a held update (`settledOf`).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function echoOf(cp: Store, r: any, session: string): WriteEcho {
+  const id = r.memoryId as string;
+  const exclude = [r.revision?.targetId, r.mint?.updates, r.held?.over, r.slot?.over].filter((x: unknown): x is string => typeof x === "string");
+  const neighbours = cp.writeNeighbours(id, { exclude, session }).slice(0, NEIGHBOURS_PER_WRITE);
+  const row = cp.store.row(id);
+  const echo: WriteEcho = { id, title: row?.title ?? null, neighbours: neighbours.map((n: WriteEcho["neighbours"][number]) => ({ ...n })) };
+  if (r.slot !== undefined) {
+    const o = cp.store.row(r.slot.over);
+    echo.slot = { pair: r.slot.pair, over: r.slot.over, ...(o === undefined ? {} : { title: o.title ?? lineOf({ body: o.body }) }), rule: r.slot.rule };
+  }
+  if (r.held !== undefined) echo.held = { over: r.held.over, title: r.held.title ?? null, text: r.held.text ?? null, how: r.held.how };
+  return echo;
+}
+
+/**
+ * OM-11 P4: the settle pass after a part's writes. The writer sees the part again and what each write came back with,
+ * and answers with settles; each one between two ids shown together goes through the product's settle as a session's
+ * `remember {settle}` does. Never fatal: a pass that fails is counted, and the part's memories stand as written.
+ */
+async function settlePass(cp: Store, system: string, partPrompt: string, echoes: readonly WriteEcho[], session: string, meta: BeamMeta, label: string): Promise<void> {
+  const counts = meta.live!;
+  if (!anyToSettle(echoes)) {
+    counts.passesSkipped += 1;
+    return;
+  }
+  const shown = shownPairs(echoes);
+  const mine = new Set(echoes.map((e) => e.id));
+  const prompt = renderSettlePass(partPrompt, echoes, { neighbours: NEIGHBOURS_HINT, slot: SLOT_HINT, held: HELD_HINT });
+  let settles: ReturnType<typeof parseSettles> | null = null;
+  for (let attempt = 1; attempt <= 2 && settles === null; attempt++) {
+    try {
+      const r = await write(system, prompt);
+      meta.usd += r.usd;
+      meta.inTok += r.inTok;
+      meta.outTok += r.outTok;
+      counts.usd += r.usd;
+      settles = parseSettles(r.text);
+    } catch (err) {
+      log(`  ${label}: settle pass failed (attempt ${attempt}): ${(err as Error).message.slice(0, 100)}`);
+    }
+  }
+  if (settles === null) {
+    counts.passesFailed += 1;
+    return;
+  }
+  counts.passes += 1;
+  for (const s of settles) {
+    counts.settlesSent += 1;
+    if (!shown.has(pairKey(s.holds, s.over))) {
+      counts.unshown += 1;
+      // Logged for the open decision on this filter (OM11 note): both ids, whether each exists, whether both are this part's.
+      const exists = (id: string): boolean => cp.store.row(id) !== undefined;
+      log(`  ${label}: settle not shown together, refused: ${s.holds} (${exists(s.holds) ? (mine.has(s.holds) ? "this part" : "earlier") : "no such id"}) over ${s.over} (${exists(s.over) ? (mine.has(s.over) ? "this part" : "earlier") : "no such id"}), ${s.how}`);
+      continue;
+    }
+    let ok = false;
+    let reason = "threw";
+    try {
+      const out = cp.settleContradiction({ holds: s.holds, over: s.over, how: s.how, why: s.why, actor: "session", actorId: session });
+      ok = out.ok === true;
+      if (!ok) reason = String(out.reason ?? "refused");
+    } catch {
+      /* counted as threw */
+    }
+    if (ok) {
+      counts.settled += 1;
+      if (mine.has(s.holds) && mine.has(s.over)) counts.settledSamePart += 1;
+      else counts.settledEarlier += 1;
+    } else counts.refused[reason] = (counts.refused[reason] ?? 0) + 1;
+  }
+  log(`  ${label}: settle pass, ${settles.length} sent, ${counts.settled} settled so far`);
+}
+
 /** As the repro's `deposit`: each draft through the product's session-end road, read the way `session_end` reads it. */
-async function deposit(cp: Store, drafts: readonly MemoryDraft[], session: string, today: string): Promise<number> {
+async function deposit(cp: Store, drafts: readonly MemoryDraft[], session: string, today: string, live?: { echoes: WriteEcho[]; counts: LiveCounts }): Promise<number> {
   let minted = 0;
   const siblings: string[] = [];
   for (const d of drafts) {
@@ -123,12 +237,32 @@ async function deposit(cp: Store, drafts: readonly MemoryDraft[], session: strin
     const status = d.status === undefined ? null : statusOf(d.status);
     if (status !== null) facts["status"] = status;
     const about = aboutOf(d.about);
+    // OM-11 P5: the due date, read by the product's own readers as session_end reads it (a done whose date has
+    // passed keeps it as occurredOn instead). `at` is the day the writes are made, as session_end passes it.
+    if (live !== undefined && d.eventDate !== undefined) {
+      const ev = await readEventDate({ eventDate: d.eventDate, ...(d.status === undefined ? {} : { status: d.status }), ...(facts["occurredOn"] === undefined ? {} : { occurredOn: facts["occurredOn"] }), ...(d.updates === undefined ? {} : { updates: d.updates }) }, today, cp.store.zone());
+      Object.assign(draft, ev.fields);
+      // The status the date rule read is the one stored (the product cleans a synonym before both).
+      if (ev.status !== null) facts["status"] = ev.status;
+      if (ev.occurredOn !== null) {
+        facts["occurredOn"] = ev.occurredOn;
+        live.counts.eventDatesMovedToOccurred += 1;
+      }
+    }
     try {
-      const ctx = { session, scope: SCOPE, model: MODEL, siblings: [...siblings], ...(Object.keys(facts).length === 0 ? {} : { facts }), ...(about === null ? {} : { about }) };
+      const ctx = { session, scope: SCOPE, model: MODEL, siblings: [...siblings], ...(Object.keys(facts).length === 0 ? {} : { facts }), ...(about === null ? {} : { about }), ...(live === undefined ? {} : { at: today }) };
       const r = await cp.submitSessionEnd(draft, ctx);
       if (r.memoryId !== null) siblings.push(r.memoryId);
       if (about !== null && r.deposited && r.memoryId !== null) cp.store.setAbout(r.memoryId, about, { by: "writer" });
       if (r.deposited) minted += 1;
+      if (live !== undefined && r.deposited && r.memoryId !== null) {
+        if (typeof draft["eventDate"] === "string") live.counts.eventDates += 1;
+        try {
+          live.echoes.push(echoOf(cp, r, session));
+        } catch (err) {
+          log(`  ${session}: neighbours threw (memory kept): ${(err as Error).message.slice(0, 80)}`);
+        }
+      }
     } catch (err) {
       log(`  ${session}: deposit threw: ${(err as Error).message.slice(0, 80)}`);
     }
@@ -168,10 +302,11 @@ async function add(): Promise<void> {
   const n = Number(/(\d+)$/.exec(key)?.[1] ?? "0");
   const turns = req["turns"] as LTurn[];
   mkdirSync(storeDir, { recursive: true });
-  const meta: Meta = readMeta() ?? { speakerA: a, speakerB: b, lastAt: 0, sessions: [], memories: 0, chapters: 0, usd: 0, inTok: 0, outTok: 0, counterparts: packageVersion(), writerModel: MODEL, writerPromptSha: PROMPT_SHA, transport: String(values.transport) };
+  const meta: Meta = readMeta() ?? { speakerA: a, speakerB: b, lastAt: 0, sessions: [], memories: 0, chapters: 0, usd: 0, inTok: 0, outTok: 0, counterparts: packageVersion(), writerModel: MODEL, writerPromptSha: WRITE_SHA, transport: String(values.transport) };
+  if (meta.writerPromptSha !== WRITE_SHA) throw new Error(`this store was written with prompt ${meta.writerPromptSha}, not ${WRITE_SHA}`);
   if (meta.sessions.includes(key)) return out({ ok: true, skipped: "already written", session: key });
   const session = `s${n}`; // recall prints a session label cut to 8 characters, so keep it short ("session s3"); one store per user
-  const system = writerPrompt(meta.speakerA, meta.speakerB);
+  const system = ROUND2 ? writerPromptRound2(meta.speakerA, meta.speakerB) : writerPrompt(meta.speakerA, meta.speakerB);
   const s: LSession = { n, at, label, turns };
   const day = new Date(at).toISOString().slice(0, 10);
   let now = at;
@@ -249,7 +384,11 @@ async function search(): Promise<void> {
         const text = typeof payload.answer === "string" ? payload.answer : raw;
         const got = payload.ids ?? [];
         pages += 1;
-        if (got.length === 0) break;
+        if (got.length === 0) {
+          // OM-11 B3: the page's own words when nothing came back (a live session reads them too); off, as bridge-047.
+          if (KEEP_EMPTY_PAGE && texts.length === 0 && text.trim() !== "") texts.push(text);
+          break;
+        }
         if (texts.length > 0) texts[texts.length - 1] = dropTitleList(texts[texts.length - 1]!);
         texts.push(text);
         ids.push(...got);
@@ -291,14 +430,18 @@ async function addBeam(): Promise<void> {
     return { role: t.speaker, content: stripMarkers(t.text) };
   });
   mkdirSync(storeDir, { recursive: true });
-  const meta = (readMeta() as BeamMeta | null) ?? { speakerA: "user", speakerB: "assistant", lastAt: 0, sessions: [], memories: 0, chapters: 0, usd: 0, inTok: 0, outTok: 0, counterparts: packageVersion(), writerModel: MODEL, writerPromptSha: BEAM_PROMPT_SHA, transport: String(values.transport), writer: "beam", parts: 0, drafts: 0, lastDay: 0, partsDone: {} };
+  const meta = (readMeta() as BeamMeta | null) ?? { speakerA: "user", speakerB: "assistant", lastAt: 0, sessions: [], memories: 0, chapters: 0, usd: 0, inTok: 0, outTok: 0, counterparts: packageVersion(), writerModel: MODEL, writerPromptSha: WRITE_SHA, transport: String(values.transport), writer: "beam", parts: 0, drafts: 0, lastDay: 0, partsDone: {}, ...(LIVE ? { live: newLiveCounts() } : {}) };
+  // One road per store: a store written with live writes on refuses them off, and the other way round.
+  if ((meta.live !== undefined) !== LIVE) throw new Error(`this store was written with COUNTERPARTS_LIVE_WRITES=${meta.live !== undefined ? "on" : "off"}`);
+  if (meta.writerPromptSha !== WRITE_SHA) throw new Error(`this store was written with prompt ${meta.writerPromptSha}, not ${WRITE_SHA}`);
+  if (meta.live !== undefined && meta.live.settlePassSha !== SETTLE_PASS_SHA) throw new Error(`this store's settle pass was ${meta.live.settlePassSha}, not ${SETTLE_PASS_SHA}`);
   if (meta.sessions.includes(key)) return out({ ok: true, skipped: "already written", session: key });
   // A batch that failed part-way stays the store's next batch: OmniMemEval goes on to later batches after a
   // failure, and writing them first would put the store out of order. Refuse them; a re-run resumes that one.
   const unfinished = Object.keys(meta.partsDone).filter((k) => k !== key && !meta.sessions.includes(k));
   if (unfinished.length > 0) throw new Error(`${key}: ${unfinished.join(", ")} is unfinished; re-run to finish it first`);
   if (dayStart < meta.lastDay) throw new Error(`${key}: dated ${new Date(dayStart).toISOString().slice(0, 10)}, before the last batch written (${new Date(meta.lastDay).toISOString().slice(0, 10)})`);
-  const system = beamWriterPrompt();
+  const system = LIVE ? beamWriterPromptLive(PERSON) : beamWriterPrompt();
   const lived = batchDay(n, dayStart, turns);
   const parts = chunkDay(lived, CHUNK_CHARS);
   const done = meta.partsDone[key] ?? 0;
@@ -335,13 +478,16 @@ async function addBeam(): Promise<void> {
         throw new Error(`writer gave no usable JSON for b${n} part ${p + 1}`);
       }
       now = part.sessions[part.sessions.length - 1]!.at + 60_000;
-      const got = await deposit(cp, reply.drafts, `b${n}p${p}`, lived.day);
+      const live = LIVE ? { echoes: [] as WriteEcho[], counts: meta.live! } : undefined;
+      const got = await deposit(cp, reply.drafts, `b${n}p${p}`, lived.day, live);
       let gotChapters = 0;
       for (const c of reply.chapters) {
         const about = aboutOf(c.about);
         const opts = { day: n, happenedOn: lived.day, model: MODEL, scope: SCOPE, ...(c.title === undefined ? {} : { title: c.title }), ...(about === null ? {} : { about }) };
         if (cp.appendEpisode(`b${n}`, c.text, opts).appended) gotChapters += 1;
       }
+      // OM-11 P4: the settle pass, before the part is checkpointed (a resume redoes the part, as before).
+      if (live !== undefined) await settlePass(cp, system, prompt, live.echoes, `b${n}p${p}`, meta, `b${n} part ${p + 1}`);
       minted += got;
       chapters += gotChapters;
       drafts += reply.drafts.length;
