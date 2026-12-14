@@ -5,7 +5,7 @@
 import sys, json, os
 prompt = sys.stdin.read()
 with open(os.environ.get("STUB_LOG", "/dev/null"), "a") as f:
-    f.write(json.dumps({"len": len(prompt), "settlePass": "YOU HAVE WRITTEN YOUR MEMORIES" in prompt, "apikey": "ANTHROPIC_API_KEY" in os.environ}) + "\n")
+    f.write(json.dumps({"len": len(prompt), "settlePass": "YOU HAVE WRITTEN YOUR MEMORIES" in prompt, "ownerName": prompt.startswith("THE USER'S NAME: "), "apikey": "ANTHROPIC_API_KEY" in os.environ}) + "\n")
 if "YOU HAVE WRITTEN YOUR MEMORIES" in prompt:
     settles = []
     for line in prompt.split("\n"):

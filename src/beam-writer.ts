@@ -169,7 +169,9 @@ export interface WriterPromptOptions {
  */
 export const WRITER_PERSON_CLAUSE = 'Refer to the user as "the user" and to yourself as "I".';
 export const WRITER_PERSON_REPLACEMENT =
-  'Refer to the user as "the user" (and by their name once the conversations give it) and to yourself as "I". The user is one person: a name you call them by is their own name, not a mistake and not someone else. Details about the user that you restated and the user accepted (said yes to, or carried on from) are the user\'s own facts: saidBy "owner".';
+  'Refer to the user as "the user" or by their name (THE USER\'S NAME in the message: you have known it from the start) and to yourself as "I".';
+/** The bench's ranking of the user's facts over the assistant's own words; no product counterpart. Dropped under the person lines. */
+export const WRITER_COME_FIRST = "The user's own facts come first. ";
 
 /**
  * OM-11 P5 (2026-12-10, Mike's go: "fair if the bridge then mirrors what a live Counterparts session does"): the
@@ -207,6 +209,14 @@ export function writerSystemFor(variant: WriterVariant, about = false, chapters 
   if (opts.person === true) {
     if (!base.includes(WRITER_PERSON_CLAUSE)) throw new Error("writer prompt: the person clause to swap is missing");
     base = base.replace(WRITER_PERSON_CLAUSE, WRITER_PERSON_REPLACEMENT);
+    // OM-11 B2, second half (d6, HaluMem round 2 P-F): a live session is not told to play its own words down. The bench
+    // bullet ("keep it brief ... never let your own output crowd out the user's facts") and the "occasionally" in the
+    // list of what is asked are bench words with no product counterpart; the product's one speaker line is "Say whose
+    // words a quote is" (tools.ts QUOTE_SOURCE_TEXT, WK1). Replaced whole, the line found by its start.
+    const own = base.split("\n").find((l) => l.startsWith(WRITER_OWN_WORDS_PREFIX));
+    if (own === undefined || !base.includes(WRITER_OCCASIONALLY)) throw new Error("writer prompt: the own-words lines to swap are missing");
+    if (!base.includes(WRITER_COME_FIRST)) throw new Error("writer prompt: the come-first sentence to drop is missing");
+    base = base.replace(own, WRITER_OWN_WORDS_LINE).replace(WRITER_OCCASIONALLY, WRITER_OCCASIONALLY_NEW).replace(WRITER_COME_FIRST, "");
   }
   if (opts.eventDate === true) {
     if (!base.includes(OCCURRED_PLANNED_CLAUSE)) throw new Error("writer prompt: the occurredOn plan clause to swap is missing");
@@ -243,5 +253,11 @@ export const LIVE_WRITES_PROMPT_SHA = "07033ca143fd";
 export function beamWriterPromptLive(person = false): string {
   return writerSystemFor("default", true, true, { verbatim: true, settle: true, eventDate: true, ...(person ? { person: true } : {}) });
 }
+export const WRITER_OWN_WORDS_PREFIX = "- What YOU said: keep it brief";
+export const WRITER_OWN_WORDS_LINE =
+  '- What YOU said: keep what you said that mattered (a named recommendation, a number, a time or quantity, an instruction) as you keep anything else, marked as yours (saidBy "self"). Say whose words a quote is.';
+export const WRITER_OCCASIONALLY = "- occasionally, a specific thing YOU said:";
+const WRITER_OCCASIONALLY_NEW = "- a specific thing YOU said:";
+
 /** OM-11 B2: the live prompt plus the person lines (`COUNTERPARTS_PERSON_LINES=on`). Its own pin. */
-export const LIVE_PERSON_PROMPT_SHA = "5f481529623d";
+export const LIVE_PERSON_PROMPT_SHA = "5771d091642d";

@@ -103,6 +103,27 @@ if (values.dir === undefined) throw new Error("--dir is required");
 const userDir = resolve(String(values.dir));
 const storeDir = join(userDir, "store");
 const metaPath = join(userDir, "meta.json");
+/**
+ * OM-11 B2, the owner's name from day one (d6, HaluMem round 2 P-F: "If the bridge gives its writer the user's name, that
+ * is what a live session already has"). With the person lines on, `COUNTERPARTS_OWNER_NAMES` is a JSON map from the
+ * dataset's user id to the person's name ONLY (built offline from HaluMem's persona "Name:" field; no other persona field
+ * is read). The store dir ends with the user id; a user with no name in the map is refused, never written without it.
+ */
+let OWNER_NAMES_SHA: string | null = null;
+const OWNER_NAME: string | null = (() => {
+  if (!PERSON || positionals[0] !== "add") return null;
+  const file = process.env["COUNTERPARTS_OWNER_NAMES"];
+  if (file === undefined || file === "") throw new Error("COUNTERPARTS_PERSON_LINES=on needs COUNTERPARTS_OWNER_NAMES (a JSON map of user id to name)");
+  const raw = readFileSync(file, "utf8");
+  OWNER_NAMES_SHA = promptSha(raw);
+  const names = JSON.parse(raw) as Record<string, string>;
+  const base = userDir.split(/[\\/]/).pop() ?? "";
+  const hits = Object.keys(names).filter((id) => base === id || base.endsWith(`_${id}`));
+  if (hits.length !== 1) throw new Error(`no single owner name for ${base} in ${file}`);
+  return names[hits[0]!]!;
+})();
+/** The line the writer reads above each part when the owner's name is known. */
+const ownerLine = (): string => (OWNER_NAME === null ? "" : `THE USER'S NAME: ${OWNER_NAME}\n\n`);
 
 interface Meta { speakerA: string; speakerB: string; lastAt: number; sessions: string[]; memories: number; chapters: number; usd: number; inTok: number; outTok: number; counterparts: string; writerModel: string; writerPromptSha: string; transport: string }
 /** BEAM mode's meta: the LoCoMo fields, plus the mode, writer parts and drafts, and how many parts of an unfinished batch are in. */
@@ -434,6 +455,12 @@ async function addBeam(): Promise<void> {
   // One road per store: a store written with live writes on refuses them off, and the other way round.
   if ((meta.live !== undefined) !== LIVE) throw new Error(`this store was written with COUNTERPARTS_LIVE_WRITES=${meta.live !== undefined ? "on" : "off"}`);
   if (meta.writerPromptSha !== WRITE_SHA) throw new Error(`this store was written with prompt ${meta.writerPromptSha}, not ${WRITE_SHA}`);
+  // OM-11 B2: the names map a store was written with is recorded, and a different one refused.
+  if (OWNER_NAMES_SHA !== null) {
+    const m = meta as BeamMeta & { ownerNamesSha?: string };
+    if (m.ownerNamesSha === undefined && meta.sessions.length === 0 && Object.keys(meta.partsDone).length === 0) m.ownerNamesSha = OWNER_NAMES_SHA;
+    if (m.ownerNamesSha !== OWNER_NAMES_SHA) throw new Error(`this store was written with names map ${m.ownerNamesSha ?? "(none)"}, not ${OWNER_NAMES_SHA}`);
+  }
   if (meta.live !== undefined && meta.live.settlePassSha !== SETTLE_PASS_SHA) throw new Error(`this store's settle pass was ${meta.live.settlePassSha}, not ${SETTLE_PASS_SHA}`);
   if (meta.sessions.includes(key)) return out({ ok: true, skipped: "already written", session: key });
   // A batch that failed part-way stays the store's next batch: OmniMemEval goes on to later batches after a
@@ -459,7 +486,7 @@ async function addBeam(): Promise<void> {
     await boundary(cp, lived.day);
     for (let p = done; p < parts.length; p++) {
       const part = parts[p]!;
-      const prompt = renderDay(part, existingMemories(cp), { n: p + 1, of: parts.length });
+      const prompt = ownerLine() + renderDay(part, existingMemories(cp), { n: p + 1, of: parts.length });
       let reply: ReturnType<typeof parseWriterReply> | null = null;
       for (let attempt = 1; attempt <= 3 && reply === null; attempt++) {
         const r = await write(system, prompt);

@@ -9,10 +9,10 @@
  *     off, then `search`.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BEAM_PROMPT_SHA, LIVE_PERSON_PROMPT_SHA, WRITER_PERSON_REPLACEMENT, EVENT_DATE_WORDING, LIVE_WRITES_PROMPT_SHA, beamWriterPrompt, beamWriterPromptLive, promptSha } from "../src/beam-writer.ts";
+import { BEAM_PROMPT_SHA, LIVE_PERSON_PROMPT_SHA, WRITER_OWN_WORDS_LINE, WRITER_PERSON_REPLACEMENT, EVENT_DATE_WORDING, LIVE_WRITES_PROMPT_SHA, beamWriterPrompt, beamWriterPromptLive, promptSha } from "../src/beam-writer.ts";
 import { LOCOMO_ROUND2_LINES, LOCOMO_ROUND2_SHA, PROMPT_SHA, parseWriterReply, writerPrompt, writerPromptRound2 } from "../src/writer.ts";
 import { McpServer, NEIGHBOURS_HINT, embedder, openStore, readEventDate } from "../src/counterparts.ts";
 import { SETTLE_PASS_SHA, parseSettles, renderSettlePass, settlePassSha, shownPairs, pairKey, type WriteEcho } from "../src/live-writes.ts";
@@ -50,6 +50,13 @@ describe("prompts", () => {
     expect(promptSha(beamWriterPromptLive(true))).toBe(LIVE_PERSON_PROMPT_SHA);
     expect(beamWriterPromptLive(true)).toContain(WRITER_PERSON_REPLACEMENT);
     expect(beamWriterPromptLive()).not.toContain(WRITER_PERSON_REPLACEMENT);
+    // B2's second half: the bench's play-down-your-own-words lines are gone only under the person lines.
+    expect(beamWriterPromptLive(true)).toContain(WRITER_OWN_WORDS_LINE);
+    expect(beamWriterPromptLive(true)).not.toContain("crowd out the user's facts");
+    expect(beamWriterPromptLive(true)).not.toContain("occasionally, a specific thing YOU said");
+    expect(beamWriterPromptLive()).toContain("crowd out the user's facts");
+    expect(beamWriterPromptLive(true)).not.toContain("The user's own facts come first");
+    expect(beamWriterPromptLive()).toContain("The user's own facts come first");
     expect(promptSha(writerPromptRound2("<A>", "<B>"))).toBe(LOCOMO_ROUND2_SHA);
     expect(writerPromptRound2("<A>", "<B>")).toContain(LOCOMO_ROUND2_LINES);
     expect(writerPrompt("<A>", "<B>")).not.toContain(LOCOMO_ROUND2_LINES);
@@ -197,7 +204,9 @@ describe("wiring: bridge.ts add (BEAM) with a stub claude", () => {
     const dir = mkdtempSync(join(tmpdir(), "b048-wire-"));
     try {
       expect(run(["add", "--dir", join(dir, "u1")], batch, { COUNTERPARTS_LIVE_WRITES: "on" }).code).toBe(0);
-      const r = run(["add", "--dir", join(dir, "u1")], { ...batch, session_key: "beam_1_session_2", chat_time: "2024-03-16T00:00:00Z" }, { COUNTERPARTS_LIVE_WRITES: "on", COUNTERPARTS_PERSON_LINES: "on" });
+      const names = join(dir, "names.json");
+      writeFileSync(names, JSON.stringify({ u1: "Martin Mark" }));
+      const r = run(["add", "--dir", join(dir, "u1")], { ...batch, session_key: "beam_1_session_2", chat_time: "2024-03-16T00:00:00Z" }, { COUNTERPARTS_LIVE_WRITES: "on", COUNTERPARTS_PERSON_LINES: "on", COUNTERPARTS_OWNER_NAMES: names });
       expect(r.code).not.toBe(0);
       expect(r.err).toContain("was written with prompt");
     } finally {
@@ -216,6 +225,35 @@ describe("wiring: bridge.ts add (BEAM) with a stub claude", () => {
       expect(off.text).toBe("");
       expect(on.ids.length).toBe(0);
       expect(on.text.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("B2: with the person lines on, the owner's name (from the names map, by user id) heads every writer message; a user missing from the map is refused", () => {
+    const dir = mkdtempSync(join(tmpdir(), "b048-wire-"));
+    try {
+      const names = join(dir, "names.json");
+      writeFileSync(names, JSON.stringify({ "2f1f897e-d67f": "Martin Mark" }));
+      const log = join(dir, "stub.log");
+      const env = { COUNTERPARTS_LIVE_WRITES: "on", COUNTERPARTS_PERSON_LINES: "on", COUNTERPARTS_OWNER_NAMES: names, STUB_LOG: log };
+      const ok = run(["add", "--dir", join(dir, "hm_exp_user_x_2f1f897e-d67f")], batch, env);
+      expect(ok.code).toBe(0);
+      const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((c: { ownerName: boolean }) => c.ownerName)).toBe(true);
+      expect(JSON.parse(readFileSync(join(dir, "hm_exp_user_x_2f1f897e-d67f", "meta.json"), "utf8")).writerPromptSha).toBe(LIVE_PERSON_PROMPT_SHA);
+      expect(JSON.parse(readFileSync(join(dir, "hm_exp_user_x_2f1f897e-d67f", "meta.json"), "utf8")).ownerNamesSha).toMatch(/^[0-9a-f]{12}$/);
+      // A different names map over the same store is refused.
+      const names2 = join(dir, "names2.json");
+      writeFileSync(names2, JSON.stringify({ "2f1f897e-d67f": "Mark Martin" }));
+      const other = run(["add", "--dir", join(dir, "hm_exp_user_x_2f1f897e-d67f")], { ...batch, session_key: "beam_1_session_2", chat_time: "2024-03-16T00:00:00Z" }, { ...env, COUNTERPARTS_OWNER_NAMES: names2 });
+      expect(other.err).toContain("names map");
+      const missing = run(["add", "--dir", join(dir, "hm_exp_user_x_other")], batch, env);
+      expect(missing.code).not.toBe(0);
+      expect(missing.err).toContain("no single owner name");
+      const noMap = run(["add", "--dir", join(dir, "u9")], batch, { COUNTERPARTS_LIVE_WRITES: "on", COUNTERPARTS_PERSON_LINES: "on" });
+      expect(noMap.err).toContain("needs COUNTERPARTS_OWNER_NAMES");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
