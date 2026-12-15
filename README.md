@@ -11,8 +11,8 @@ The code is kept exactly as it ran. Each submitted run is a tag:
 | Tag | Run | Notes |
 |---|---|---|
 | `om17-locomo` | LoCoMo, 2026-12-10 | the LoCoMo writer |
-| `om19-beam-100k` | BEAM 100K, 2026-12-10 | adds the BEAM live writes (`COUNTERPARTS_LIVE_WRITES`) behind a switch, and its tests |
-| `om21-halumem-medium` | HaluMem Medium, 2026-12-11 | adds the person lines (`COUNTERPARTS_PERSON_LINES`, `COUNTERPARTS_OWNER_NAMES`) and `COUNTERPARTS_KEEP_EMPTY_PAGE`, each behind a switch, and their tests. The owner-names map (each of the 20 users' persona `Name:` from HaluMem, sha256 `5c8d8052…b4e83e`, logged by the bridge) is not included: HaluMem is CC BY-NC-ND 4.0. On counterparts 0.4.8 the test "B3: an empty recall … stays empty otherwise" fails (the same code passes on 0.4.7: 0.4.8 itself now returns results for that empty recall, so with 0.4.8 the switch rarely has anything to keep); the code is kept as run |
+| `om19-beam-100k` | BEAM 100K, 2026-12-10 | adds the BEAM live writes (`COUNTERPARTS_LIVE_WRITES`: due dates and the settle pass), and also a first version of the person lines (`COUNTERPARTS_PERSON_LINES`, prompt pin `5f481529623d`), `COUNTERPARTS_KEEP_EMPTY_PAGE` and `COUNTERPARTS_LOCOMO_ROUND2`, each behind a switch and off in the BEAM run; and their tests |
+| `om21-halumem-medium` | HaluMem Medium, 2026-12-11 | revises the person lines (prompt pin `5771d091642d`: the user's name from an owner-names map, `COUNTERPARTS_OWNER_NAMES`; the benchmark's "The user's own facts come first" dropped; the writer keeps what it said that mattered, marked as its own, instead of keeping it brief) and pins the map's SHA in each store. The map (each of the 20 users' persona `Name:` from HaluMem, sha256 `5c8d8052…b4e83e`) is not included: HaluMem is CC BY-NC-ND 4.0; `scripts/halumem-owner-names.ts` rebuilds it. On counterparts 0.4.8 the test "B3: an empty recall … stays empty otherwise" fails (the same code passes on 0.4.7: 0.4.8 itself now returns results for that empty recall, so with 0.4.8 the switch rarely has anything to keep); the code is kept as run |
 
 ```bash
 git checkout <tag> && bun install --frozen-lockfile
@@ -50,5 +50,6 @@ The bridge code is MIT. It depends on the npm package `counterparts` (pinned to 
 license (BUSL-1.1); see that package.
 
 Run records (per-question results, receipts, manifest and `recompute.py`) are attached to this repo's
-releases, with their own license notes: LoCoMo-derived files under CC BY-NC 4.0 and BEAM-derived files
-under CC BY-SA 4.0, following the datasets.
+releases, with their own license notes, following the datasets: LoCoMo-derived files under CC BY-NC 4.0,
+BEAM-derived files under CC BY-SA 4.0, and HaluMem-derived files under CC BY-NC-ND 4.0 (non-commercial use with
+attribution, to check these results).
