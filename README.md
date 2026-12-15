@@ -36,6 +36,9 @@ bun scripts/halumem-owner-names.ts <OmniMemEval>/data/halumem/HaluMem-Medium.jso
 The default branch adds, after the three tags, only what no reported run used:
 
 - `scripts/halumem-owner-names.ts` (above).
+- `harness/omnimemeval-counterparts-f231.patch`: the OmniMemEval harness entries exactly as the three runs used
+  them, applied to OmniMemEval `f231d8c` (sha256 `00b7e2a0d6bd0a34…`). The adapter submitted to OmniMemEval is
+  the reviewed version of this patch.
 - The `api` transport (`COUNTERPARTS_WRITER_TRANSPORT=api`) no longer sends `thinking: {type: "disabled"}`,
   which `claude-opus-5-5` rejects; it sends no thinking or effort field. At the tags the `api` transport does not
   run with Opus 5.5. The reported runs used `claude-p`, which sets `MAX_THINKING_TOKENS=0`; Opus 5.5 does not
