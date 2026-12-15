@@ -18,6 +18,31 @@ The code is kept exactly as it ran. Each submitted run is a tag:
 git checkout <tag> && bun install --frozen-lockfile
 ```
 
+### HaluMem owner names (`om21-halumem-medium`)
+
+`COUNTERPARTS_OWNER_NAMES` is rebuilt from the HaluMem-Medium.jsonl that OmniMemEval downloads
+(`data/halumem/prepare_halumem.py`): each user's `uuid` mapped to the persona's `Name:` field, nothing else. The
+script writes the file and checks it against the run's map (sha256 `5c8d8052…b4e83e`, `ownerNamesSha` `5c8d8052a645`
+in every store's meta.json); it exits non-zero on any difference. Keep the map outside this repo. The script was
+added after the run tags: run it from the default branch, then check out the tag to run the bridge.
+
+```bash
+bun scripts/halumem-owner-names.ts <OmniMemEval>/data/halumem/HaluMem-Medium.jsonl <dir>/owner-names-halumem-medium.json
+# then: COUNTERPARTS_OWNER_NAMES=<dir>/owner-names-halumem-medium.json
+```
+
+### After the run tags
+
+The default branch adds, after the three tags, only what no reported run used:
+
+- `scripts/halumem-owner-names.ts` (above).
+- The `api` transport (`COUNTERPARTS_WRITER_TRANSPORT=api`) no longer sends `thinking: {type: "disabled"}`,
+  which `claude-opus-5-5` rejects; it sends no thinking or effort field. At the tags the `api` transport does not
+  run with Opus 5.5. The reported runs used `claude-p`, which sets `MAX_THINKING_TOKENS=0`; Opus 5.5 does not
+  honor it, so those writes ran with thinking on at Claude Code's default effort.
+
+Questions: open an issue here.
+
 The bridge code is MIT. It depends on the npm package `counterparts` (pinned to 0.4.8), which has its own
 license (BUSL-1.1); see that package.
 
