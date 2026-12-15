@@ -59,7 +59,12 @@ const { values, positionals } = parseArgs({
   },
 });
 
-const PRICE = { input: 0.1, output: 0.5 }; // Haiku 5.5 list, USD per million tokens
+/** `api` transport cost estimate: list prices, USD per million tokens (the `claude-p` transport reports its own cost). */
+const PRICES: Record<string, { input: number; output: number }> = {
+  "claude-haiku-5-5": { input: 0.1, output: 0.5 },
+  "claude-sonnet-5-5": { input: 2, output: 10 },
+  "claude-opus-5-5": { input: 4, output: 20 },
+};
 const SCOPE = "chat"; // a neutral scope label; recall prints it ("learned 05-08 in chat")
 const MODEL = String(values.model);
 const TITLES_CAP = Number(values["titles-cap"]);
@@ -298,9 +303,11 @@ async function boundary(cp: Store, date: string): Promise<void> {
 async function write(system: string, prompt: string): Promise<{ text: string; usd: number; inTok: number; outTok: number; stop: string | null }> {
   if (values.transport === "claude-p") return claudeP(MODEL, system, prompt, userDir, (why) => log(`  claude -p: ${why}`));
   if (values.transport !== "api") throw new Error(`transport claude-p|api, not ${values.transport}`);
-  const r = await new Anthropic({ maxRetries: 6 }).messages.create({ model: MODEL, max_tokens: 16000, thinking: { type: "disabled" }, system, messages: [{ role: "user", content: prompt }] });
+  // No `thinking` field: the API's default for the model. Opus 5.5 rejects `{type: "disabled"}`, and `claude -p` (the
+  // reported runs) leaves thinking on for it too; effort is likewise left at the default. Added after the run tags.
+  const r = await new Anthropic({ maxRetries: 6 }).messages.create({ model: MODEL, max_tokens: 16000, system, messages: [{ role: "user", content: prompt }] });
   const text = r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
-  return { text, usd: (r.usage.input_tokens * PRICE.input + r.usage.output_tokens * PRICE.output) / 1e6, inTok: r.usage.input_tokens, outTok: r.usage.output_tokens, stop: r.stop_reason };
+  return { text, usd: PRICES[MODEL] === undefined ? 0 : (r.usage.input_tokens * PRICES[MODEL]!.input + r.usage.output_tokens * PRICES[MODEL]!.output) / 1e6, inTok: r.usage.input_tokens, outTok: r.usage.output_tokens, stop: r.stop_reason };
 }
 
 /** chat_time as the harness sends it (ISO), or LoCoMo's own "1:56 pm on 8 May, 2023". */
