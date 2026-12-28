@@ -22,6 +22,9 @@
  * dropped). One change, so nothing is shown twice: when a later page is read, the earlier page's "next N, titles
  * only" list is cut, because that page shows those items in full. The last page's title list stays.
  *
+ * With `COUNTERPARTS_SEARCH_AGAIN=N` (off by default) the assistant's model reads that text and may ask recall up to N
+ * more questions, once; each answer is added below the question asked (`again.ts`).
+ *
  * BEAM mode (`COUNTERPARTS_WRITER=beam`; the default, `locomo`, is everything above, unchanged): add takes one
  * OmniMemEval BEAM session (a BEAM batch: one user with an assistant) and writes it the way our own 2026-10-20 BEAM
  * 100K run did (`beam100k-h55mo`): the LongMemEval writer prompt (sha-pinned, `beam-writer.ts`) over the batch as
@@ -41,6 +44,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ABOUT_MARKS, HELD_HINT, McpServer, NEIGHBOURS_HINT, lineOf, NEIGHBOURS_PER_WRITE, SLOT_HINT, backfillVectors, embedder, openStore, packageVersion, parseCalendarDate, readEventDate, readKind, saidByOf, statusOf } from "./counterparts.ts";
 import { claudeP } from "./claude-p.ts";
+import { AGAIN_RESULTS, AGAIN_SYSTEM, againPrompt, parseSearches } from "./again.ts";
 import { parseLocomoDate, type LSession, type LTurn } from "./locomo.ts";
 import { LOCOMO_ROUND2_SHA, PROMPT_SHA, parseWriterReply, promptSha, renderSession, writerPrompt, writerPromptRound2, type MemoryDraft } from "./writer.ts";
 import { BEAM_PROMPT_SHA, LIVE_PERSON_PROMPT_SHA, LIVE_WRITES_PROMPT_SHA, beamWriterPrompt, beamWriterPromptLive, renderDay, type Turn as BTurn } from "./beam-writer.ts";
@@ -98,6 +102,11 @@ const KEEP_EMPTY_PAGE = onOff("COUNTERPARTS_KEEP_EMPTY_PAGE");
 const WRITE_SHA = WRITER === "locomo" ? (ROUND2 ? LOCOMO_ROUND2_SHA : PROMPT_SHA) : WRITER === "beam" ? (PERSON ? LIVE_PERSON_PROMPT_SHA : LIVE ? LIVE_WRITES_PROMPT_SHA : BEAM_PROMPT_SHA) : BEAM_PROMPT_SHA;
 if (LIVE && settlePassSha() !== SETTLE_PASS_SHA) throw new Error(`the settle pass's words no longer match their pin (${SETTLE_PASS_SHA})`);
 if (LIVE && promptSha(beamWriterPromptLive()) !== LIVE_WRITES_PROMPT_SHA) throw new Error(`the live-writes BEAM prompt no longer matches its pin (${LIVE_WRITES_PROMPT_SHA})`);
+/** The second search: how many more recall questions the model may ask after the first (0, the default, is one plain search), and which model. */
+const AGAIN = Number(process.env["COUNTERPARTS_SEARCH_AGAIN"] ?? "0");
+if (!Number.isInteger(AGAIN) || AGAIN < 0 || AGAIN > 5) throw new Error("COUNTERPARTS_SEARCH_AGAIN is a whole number from 0 to 5");
+const AGAIN_MODEL = process.env["COUNTERPARTS_SEARCH_MODEL"] ?? "claude-opus-5-6";
+const AGAIN_EFFORT = "high";
 const cmd = positionals[0];
 if (values.dir === undefined) throw new Error("--dir is required");
 const userDir = resolve(String(values.dir));
@@ -360,12 +369,42 @@ export function dropTitleList(text: string): string {
 async function search(): Promise<void> {
   const req = await stdin();
   const query = String(req["query"]);
-  const topK = Math.max(1, Number(values["top-k"]));
   const meta = readMeta();
   if (meta === null || !existsSync(join(storeDir, "counterparts.sqlite"))) return out({ ok: true, text: "", ids: [], pages: 0 });
   // The question's own date when the harness sends it (LME mode's client does); else the day after the latest session.
   const asked = req["question_date"];
   const now = typeof asked === "string" && asked !== "" ? clockOf(asked) : meta.lastAt + 24 * 3600_000;
+  const first = await recallOnce(query, now, Math.max(1, Number(values["top-k"])));
+  if (AGAIN === 0) return out({ ok: true, ...first });
+  const date = typeof asked === "string" && asked !== "" ? asked : new Date(now).toISOString().slice(0, 10);
+  const prompt = againPrompt(query, date, first.text, AGAIN);
+  let again: string[] = [];
+  let reply = { inTok: 0, outTok: 0 };
+  // An unreadable list is asked for again, twice at most; then the search fails, and the harness says so.
+  for (let tries = 1; ; tries++) {
+    const r = await claudeP(AGAIN_MODEL, AGAIN_SYSTEM, prompt, tmpdir(), (why) => log(`  claude -p: ${why}`), AGAIN_EFFORT);
+    reply = { inTok: reply.inTok + r.inTok, outTok: reply.outTok + r.outTok };
+    try {
+      again = parseSearches(r.text, AGAIN);
+      break;
+    } catch (err) {
+      if (tries >= 3) throw err;
+      log(`  second search, asking again: ${(err as Error).message.slice(0, 120)}`);
+    }
+  }
+  let { text, ms } = first;
+  const ids = [...first.ids];
+  for (const q of again) {
+    const r = await recallOnce(q, now, AGAIN_RESULTS);
+    text += `\n\n=== I searched again: "${q}" ===\n${r.text}`;
+    ids.push(...r.ids);
+    ms += r.ms;
+  }
+  out({ ok: true, text, ids, pages: first.pages, ms, again, again_tokens: [reply.inTok, reply.outTok] });
+}
+
+/** One recall, on a fresh copy of the store. */
+async function recallOnce(query: string, now: number, topK: number): Promise<{ text: string; ids: string[]; pages: number; ms: number }> {
   const work = mkdtempSync(join(tmpdir(), "cp-omnimem-"));
   const dir = join(work, "store");
   const started = performance.now();
@@ -397,7 +436,7 @@ async function search(): Promise<void> {
     } finally {
       cp.close();
     }
-    out({ ok: true, text: texts.join("\n\n"), ids, pages, ms: Math.round(performance.now() - started) });
+    return { text: texts.join("\n\n"), ids, pages, ms: Math.round(performance.now() - started) };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

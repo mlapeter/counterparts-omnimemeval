@@ -14,8 +14,9 @@ export const SEAL = ["--setting-sources", "", "--strict-mcp-config", "--no-sessi
 
 export interface ClaudePResult { text: string; usd: number; inTok: number; outTok: number; stop: string | null }
 
-export function planClaudeP(model: string, system: string): { args: string[]; env: Record<string, string> } {
-  const args = ["-p", "--model", model, "--output-format", "json", "--system-prompt", system, ...SEAL];
+/** `effort` set: that thinking effort (the second search); unset: thinking off (the writer, unchanged). */
+export function planClaudeP(model: string, system: string, effort?: string): { args: string[]; env: Record<string, string> } {
+  const args = ["-p", "--model", model, "--output-format", "json", "--system-prompt", system, ...(effort === undefined ? [] : ["--effort", effort]), ...SEAL];
   assertSealed(args);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
@@ -25,7 +26,8 @@ export function planClaudeP(model: string, system: string): { args: string[]; en
     env[k] = v;
   }
   env["COUNTERPARTS_REQUIRE_EXPLICIT_DIR"] = "1";
-  env["MAX_THINKING_TOKENS"] = "0"; // thinking off
+  if (effort === undefined) env["MAX_THINKING_TOKENS"] = "0"; // thinking off
+  else delete env["MAX_THINKING_TOKENS"];
   return { args, env };
 }
 
@@ -42,12 +44,12 @@ const isLimit = (t: string): boolean => /usage limit|hit your limit|limit reache
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** One call, retried: a usage limit waits 10 minutes at a time (up to 6 hours), any other failure retries twice. */
-export async function claudeP(model: string, system: string, prompt: string, cwd: string, onWait: (why: string) => void): Promise<ClaudePResult> {
+export async function claudeP(model: string, system: string, prompt: string, cwd: string, onWait: (why: string) => void, effort?: string): Promise<ClaudePResult> {
   let waited = 0;
   for (let other = 0; ; ) {
     let why: string;
     try {
-      const r = await once(model, system, prompt, cwd);
+      const r = await once(model, system, prompt, cwd, effort);
       if (!r.isError) return r;
       why = r.text || "error reply";
     } catch (err) {
@@ -66,8 +68,8 @@ export async function claudeP(model: string, system: string, prompt: string, cwd
   }
 }
 
-async function once(model: string, system: string, prompt: string, cwd: string): Promise<ClaudePResult & { isError: boolean }> {
-  const { args, env } = planClaudeP(model, system);
+async function once(model: string, system: string, prompt: string, cwd: string, effort?: string): Promise<ClaudePResult & { isError: boolean }> {
+  const { args, env } = planClaudeP(model, system, effort);
   const proc = Bun.spawn(["claude", ...args], { cwd, env, stdin: new TextEncoder().encode(prompt), stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill(), 15 * 60_000);
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);

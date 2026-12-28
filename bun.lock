@@ -6,7 +6,7 @@
       "name": "counterparts-omnimemeval-bridge",
       "dependencies": {
         "@anthropic-ai/sdk": "1.14.0",
-        "counterparts": "0.4.8",
+        "counterparts": "0.4.13",
         "counterparts-model-potion": "0.1.0",
       },
     },
@@ -34,7 +34,7 @@
 
     "@stablelib/wipe": ["@stablelib/wipe@1.0.1", "", {}, "sha512-WfqfX/eXGiAd3RJe4VU2snh/ZPwtSjLG4ynQ/vYzvghTh7dHFcI1wl+nrkWG6lGhukOxOsUHfv8dUXr58D0ayg=="],
 
-    "counterparts": ["counterparts@0.4.8", "", { "dependencies": { "counterparts-model-potion": "^0.1.0" }, "bin": { "counterparts": "src/adapters/cli/bin/counterparts.mjs", "counterparts-mcp": "src/adapters/mcp/bin/serve.mjs", "counterparts-hook": "src/adapters/claude-code/bin/hook.mjs", "counterparts-dashboard": "src/adapters/dashboard/bin/dashboard.mjs" } }, "sha512-p2+5Fz6FesEMpSIUdeFFYFFon1X37Qm7JklzEfyyQZStRZPNlKr0oPCdDn39dfBpQbWQUcfNR+z0dqRRymIOuQ=="],
+    "counterparts": ["counterparts@0.4.13", "", { "dependencies": { "counterparts-model-potion": "^0.1.0" }, "bin": { "counterparts": "src/adapters/cli/bin/counterparts.mjs", "counterparts-mcp": "src/adapters/mcp/bin/serve.mjs", "counterparts-hook": "src/adapters/claude-code/bin/hook.mjs", "counterparts-dashboard": "src/adapters/dashboard/bin/dashboard.mjs" } }, "sha512-3C5uBD6by7bxAZdXzJwJZivJ9Oc+p/GbD5Gr5sYH87Yt3ik681Y5Y8Cvvg42ym5UnM0VW2E2QFIpB96yaWfKbg=="],
 
     "counterparts-model-potion": ["counterparts-model-potion@0.1.0", "", {}, "sha512-6J3VEh1sV02rXF4uEkybDt3h9FZ/moMznzboGckjA8Z1GJn+47qTF5v3YWvpLFuOpmXi0m/6JQvXTbIP1QV2aQ=="],
 
