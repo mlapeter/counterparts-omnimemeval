@@ -3,7 +3,8 @@
 The bun side of the [OmniMemEval](https://github.com/MemTensor/OmniMemEval) `counterparts` adapter:
 `bun src/bridge.ts add|search|delete --dir <store>`. `add` has an LLM writer read one session and write
 memories into a per-user [Counterparts](https://www.npmjs.com/package/counterparts) store; `search` is
-Counterparts' own `recall` tool, with no generative model. See the adapter guide in OmniMemEval
+Counterparts' own `recall` tool, with no generative model (one exception, off by default: the second search in
+`om40-longmemeval-s`, below). See the adapter guide in OmniMemEval
 (`docs/user_memory/counterparts.md`) for settings and run provenance.
 
 The code is kept exactly as it ran. Each submitted run is a tag:
@@ -16,6 +17,7 @@ The code is kept exactly as it ran. Each submitted run is a tag:
 | `om32-locomo` | LoCoMo, 2026-12-23 (95.19) | the code of `om17-locomo`, unchanged, on counterparts 0.4.12; memories and answers by `claude-opus-5-6`. The answer relay is in the [run records](https://github.com/mlapeter/counterparts-omnimemeval/releases/tag/omnimemeval-locomo-2026-12-23) |
 | `om32-beam-100k` | BEAM 100K, 2026-12-23 (76.67) | the code of `om19-beam-100k`, unchanged, on counterparts 0.4.12; memories by `claude-opus-5-6`; [run records](https://github.com/mlapeter/counterparts-omnimemeval/releases/tag/omnimemeval-beam-halumem-2026-12-23) |
 | `om32-halumem-medium` | HaluMem Medium, 2026-12-23 (87.91) | the code of `om21-halumem-medium`, unchanged, on counterparts 0.4.12; memories by `claude-opus-5-6`; needs the owner-names map, as `om21-halumem-medium` does; same [run records](https://github.com/mlapeter/counterparts-omnimemeval/releases/tag/omnimemeval-beam-halumem-2026-12-23) |
+| `om40-longmemeval-s` | LongMemEval-S, 2026-12-28 (98.40) | the code of `om19-beam-100k` with one addition, the second search (`src/again.ts`, `COUNTERPARTS_SEARCH_AGAIN`, off by default): after the first recall a Claude model, through `claude -p`, reads the result and may ask up to that many more recall questions, once. On counterparts 0.4.13; memories, second searches and answers by `claude-opus-5-6`. The test "B3: an empty recall … stays empty otherwise" fails here too, for the reason given under `om21-halumem-medium`; the other 22 pass. [Run records](https://github.com/mlapeter/counterparts-omnimemeval/releases/tag/omnimemeval-longmemeval-s-2026-12-28) |
 
 ```bash
 git checkout <tag> && bun install --frozen-lockfile
@@ -49,10 +51,10 @@ The default branch adds, after the three tags, only what no reported run used:
 
 Questions: open an issue here.
 
-The bridge code is MIT. It depends on the npm package `counterparts` (pinned to 0.4.8 in the 2026-12-10 and 12-11 tags, 0.4.12 in the 2026-12-23 tags), which has its own
+The bridge code is MIT. It depends on the npm package `counterparts` (pinned to 0.4.8 in the 2026-12-10 and 12-11 tags, 0.4.12 in the 2026-12-23 tags, 0.4.13 in `om40-longmemeval-s`), which has its own
 license (BUSL-1.1); see that package.
 
 Run records (per-question results, receipts, manifest and `recompute.py`) are attached to this repo's
 releases, with their own license notes, following the datasets: LoCoMo-derived files under CC BY-NC 4.0,
-BEAM-derived files under CC BY-SA 4.0, and HaluMem-derived files under CC BY-NC-ND 4.0 (non-commercial use with
+BEAM-derived files under CC BY-SA 4.0, LongMemEval-derived files under MIT, and HaluMem-derived files under CC BY-NC-ND 4.0 (non-commercial use with
 attribution, to check these results).
